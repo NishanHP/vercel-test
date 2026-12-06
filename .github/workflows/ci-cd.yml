@@ -1,0 +1,105 @@
+name: Next.js TypeScript CI/CD
+
+on:
+  pull_request:
+    branches: [staging, main]
+  push:
+    branches: [staging, main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run type-check
+      - run: npm test
+      - run: npm run build
+
+      - name: Upload Next.js build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nextjs-build
+          include-hidden-files: true
+          path: |
+            .next/
+            public/
+            package.json
+            package-lock.json
+            next.config.ts
+
+  deploy-staging:
+    needs: test-and-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nextjs-build
+          path: build-output
+
+      - name: Sync Next.js build to Azure Staging VM
+        uses: burnett01/rsync-deployments@7.0.1
+        with:
+          switches: -avzr --delete --exclude='.env' --exclude='node_modules'
+          path: build-output/
+          remote_path: /opt/myapp/
+          remote_host: ${{ secrets.STAGING_HOST }}
+          remote_user: ${{ secrets.STAGING_USER }}
+          remote_key: ${{ secrets.STAGING_SSH_KEY }}
+
+      - name: Restart Next.js on Staging VM via PM2
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          script: |
+            cd /opt/myapp
+            npm ci --omit=dev
+            pm2 reload myapp || pm2 start npm --name myapp -- start
+            pm2 save
+
+      - name: Staging Health Check
+        run: |
+          sleep 5
+          curl --fail --retry 5 --retry-delay 3 http://${{ secrets.STAGING_HOST }}:8080/health
+
+      - name: Write Staging Summary
+        run: |
+          echo "### Staging Deployment Live" >> $GITHUB_STEP_SUMMARY
+          echo "- **App URL:** http://${{ secrets.STAGING_HOST }}:8080" >> $GITHUB_STEP_SUMMARY
+          echo "- **Health URL:** http://${{ secrets.STAGING_HOST }}:8080/health" >> $GITHUB_STEP_SUMMARY
+
+  deploy-production:
+    needs: test-and-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel Production Environment
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build Production Artifact
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy Prebuilt Artifact to Vercel
+        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
