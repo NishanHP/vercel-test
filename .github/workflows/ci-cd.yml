@@ -26,6 +26,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nextjs-build
+          include-hidden-files: true
           path: |
             .next/
             public/
@@ -47,7 +48,7 @@ jobs:
       - name: Sync Next.js build to Azure Staging VM
         uses: burnett01/rsync-deployments@7.0.1
         with:
-          switches: -avzr --delete --exclude='.env'
+          switches: -avzr --delete --exclude='.env' --exclude='node_modules'
           path: build-output/
           remote_path: /opt/myapp/
           remote_host: ${{ secrets.STAGING_HOST }}
