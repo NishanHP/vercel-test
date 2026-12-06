@@ -5,8 +5,10 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "start": "next start -p 8080",
+    "lint": "eslint",
+    "type-check": "tsc --noEmit",
+    "test": "node --test"
   },
   "dependencies": {
     "next": "16.5.0",
